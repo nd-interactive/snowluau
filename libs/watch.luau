@@ -48,6 +48,14 @@ local function createSnapshot(directory: Path.Path): Snapshot
 end
 
 local function compareSnapshots(previous: Snapshot, current: Snapshot, onChange: OnChange)
+	-- Remove old children before their parent can be mirrored as a file.
+	for path in previous do
+		if not current[path] then
+			local pathObject = Path.resolve(path)
+			onChange(pathObject, REMOVED)
+		end
+	end
+
 	for path, state in current do
 		local pathObject = Path.resolve(path)
 		local oldState = previous[path]
@@ -61,13 +69,6 @@ local function compareSnapshots(previous: Snapshot, current: Snapshot, onChange:
 			and (state.size ~= oldState.size or state.modified:toNanoseconds() ~= oldState.modified:toNanoseconds())
 		then
 			onChange(pathObject, CHANGED)
-		end
-	end
-
-	for path in previous do
-		if not current[path] then
-			local pathObject = Path.resolve(path)
-			onChange(pathObject, REMOVED)
 		end
 	end
 end

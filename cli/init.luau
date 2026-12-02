@@ -2,6 +2,7 @@ local CLIBuilder = require("@pkgs/cli_builder")
 
 local Path = require("@std/path")
 local Fs = require("@std/fs")
+local Platform = require("@std/system/platform")
 local Printer = require("@std/syntax/printer")
 local Syntax = require("@std/syntax")
 local Transform = require("@transform")
@@ -15,11 +16,59 @@ local Watch = require("@libs/watch")
 local NAME = "snowluau"
 local VERSION = "0.1.0"
 
-local function transform(input: Path.Path, output: Path.Path)
+local function removeOutput(path: Path.Path)
+	if Fs.exists(path) then
+		if Fs.type(path) == "dir" then
+			Fs.removeDirectory(path, { recursive = true })
+		else
+			Fs.remove(path)
+		end
+	end
+end
+
+local function checkOutputPath(input: Path.Path, output: Path.Path)
+	local pathKey = if Platform.win32 or Platform.macos then string.lower else function(path: string)
+		return path
+	end
+	local comparable, relative = pcall(Path.relative, pathKey(Path.format(input)), pathKey(Path.format(output)))
+	local common = 0
+	if comparable then
+		common = #input.parts
+		for _, part in relative.parts do
+			if part ~= ".." then
+				break
+			end
+			common -= 1
+		end
+	end
+	if common == #input.parts or common == #output.parts then
+		error("Input and output paths must not overlap")
+	end
+
+	-- A symlink after the common path can hide an overlap.
+	for _, path in { input, output } do
+		for index = #path.parts, common + 1, -1 do
+			local parent = Path.dirname(path)
+			if Fs.exists(parent) and Fs.type(parent) == "dir" then
+				for _, entry in Fs.listDirectory(parent) do
+					if entry.type == "link" and pathKey(entry.name) == pathKey(path.parts[index]) then
+						error(`Cannot check input and output overlap through symbolic link "{Path.format(path)}"`)
+					end
+				end
+			end
+			path = Path.parse(parent)
+		end
+	end
+end
+
+local function transform(input: Path.Path, output: Path.Path, clear_output: boolean?)
 	local manifest: Manifest.Manifest = Manifest.readManifest()
 
 	local walker = Fs.walk(input, { recursive = true })
 	local path = walker()
+	if clear_output then
+		removeOutput(output)
+	end
 
 	local start = os.clock()
 
@@ -27,6 +76,9 @@ local function transform(input: Path.Path, output: Path.Path)
 		local type = Fs.type(path)
 		local ext = Path.extname(path)
 		local output_path = Path.join(output, Path.relative(input, path))
+		if Fs.exists(output_path) and (Fs.type(output_path) == "dir") ~= (type == "dir") then
+			removeOutput(output_path)
+		end
 
 		if type == "dir" then
 			Fs.createDirectory(output_path, { makeParents = true })
@@ -134,32 +186,14 @@ CLIBuilder.cli
 			local input_path = Path.resolve(input)
 			local output_path = Path.resolve(output)
 
-			if Fs.exists(output_path) then
-				if Fs.type(output_path) == "dir" then
-					Fs.removeDirectory(output_path, {
-						recursive = true,
-					})
-				else
-					Fs.remove(output_path)
-				end
-			end
-
-			transform(input_path, output_path)
+			checkOutputPath(input_path, output_path)
+			transform(input_path, output_path, true)
 			if optionArguments.watch then
 				Watch.watch(input_path, function(path: Path.Path, change: Watch.Change)
 					if change.changed or change.created then
 						transform(input_path, output_path)
 					elseif change.removed then
-						local path_to_remove = Path.join(output_path, Path.relative(input_path, path))
-						if Fs.exists(path_to_remove) then
-							if Fs.type(path_to_remove) == "dir" then
-								Fs.removeDirectory(path_to_remove, {
-									recursive = true,
-								})
-							else
-								Fs.remove(path_to_remove)
-							end
-						end
+						removeOutput(Path.join(output_path, Path.relative(input_path, path)))
 					end
 				end)
 			end

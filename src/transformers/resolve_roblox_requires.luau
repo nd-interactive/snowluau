@@ -36,7 +36,7 @@ local transformer: Transform.Migration = {
 			if index_style == "string" then
 				node_paths[service] = `@game/{service.name}`
 			else
-				node_paths[service] = `game:GetService("{service.name}")`
+				node_paths[service] = `game:GetService({string.format("%q", service.name)})`
 			end
 		end
 
@@ -54,8 +54,10 @@ local transformer: Transform.Migration = {
 
 				local alias_path = if index_style == "string"
 					then `{node_paths[current]}/{name}`
-					elseif index_style == "find_first_child" then `{node_paths[current]}:FindFirstChild("{name}")`
-					elseif index_style == "wait_for_child" then `{node_paths[current]}:WaitForChild("{name}")`
+					elseif index_style == "find_first_child"
+						then `{node_paths[current]}:FindFirstChild({string.format("%q", name)})`
+					elseif index_style == "wait_for_child"
+						then `{node_paths[current]}:WaitForChild({string.format("%q", name)})`
 					else "Unexpected index_style, " .. index_style
 				node_paths[child] = alias_path
 
@@ -99,7 +101,7 @@ local transformer: Transform.Migration = {
 
 					if alias_path then
 						if index_style == "string" then
-							return `require("{alias_path}")`
+							return `require({string.format("%q", alias_path)})`
 						else
 							return `require({alias_path})`
 						end

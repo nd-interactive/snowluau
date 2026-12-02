@@ -1,5 +1,3 @@
-local writer = require("@libs/writer")
-local TableExt = require("@std/tableext")
 local Luau = require("@std/luau")
 local Path = require("@std/path")
 local Fs = require("@std/fs")
@@ -31,7 +29,7 @@ local %s = {}
 local REQUIRE_FUNCTION_SNIPPET = string.format(
 	[[
 local function %s(requirepath: string, ...): any
-    if not %s[requirepath] then
+    if %s[requirepath] == nil then
         %s[requirepath] = %s[requirepath](...)
     end
 
@@ -44,10 +42,6 @@ end
 	MODULES,
 	MODULE_CACHE
 )
-
-local function comparePath(a: Path.Path, b: Path.Path)
-	return Path.format(Path.normalize(a)) == Path.format(Path.normalize(b))
-end
 
 local function removeTypes(source)
 	return RemoveTypes.transform({
@@ -71,63 +65,45 @@ function Bundler.bundle(root: Path.Path): string
 
 	while next(traversal) do
 		local path = assert(table.remove(traversal))
-		local exist = TableExt.find(visited, function(visit)
-			return comparePath(path, visit)
-		end)
+		local module_name = Path.format(Path.relative(cwd, path))
 
-		if exist then
+		if visited[module_name] then
 			continue
 		end
+		visited[module_name] = true
 
-		table.insert(visited, path)
-		for _, node in Luau.requires(path) do
-			local resolved_path = node.resolvedPath
-			if resolved_path then
-				table.insert(traversal, Path.parse(resolved_path))
-			end
-		end
-	end
-
-	for _, path in visited do
 		local source = Fs.readFileToString(path)
 		local context = Parser.parse(removeTypes(source))
 
 		local replacements = Query.findAllFromRoot(context, Utils.isRequireCall)
-			:filter(function(cstRequireCall: Syntax.CstExprCall)
-				local arguments = cstRequireCall.arguments
-				local expression = arguments[1] :: any
-
-				return (#arguments >= 1) and Utils.isExprConstantString(expression) :: any
-			end)
 			:replace(function(cstRequireCall: Syntax.CstExprCall)
-				local arguments = cstRequireCall.arguments
-				local expression = arguments[1] :: any
+				local argument: Syntax.CstExpr? = cstRequireCall.arguments[1]
+				while argument and argument.tag == "group" do
+					argument = argument.expression
+				end
+				if not argument or argument.tag ~= "string" then
+					return nil
+				end
 
-				local value = expression.value
-				local text = value.text
-
-				local success, resolved_path = pcall(Luau.resolveModule, text, path)
+				local success, resolved_path = pcall(Luau.resolveModule, argument.value.text, path)
 
 				if not success then
 					return nil
 				end
 
-				return `{REQUIRE_FUNCTION}("{Path.format(Path.relative(cwd, resolved_path))}")`
+				local dependency = Path.resolve(resolved_path)
+				table.insert(traversal, dependency)
+				local name = string.format("%q", Path.format(Path.relative(cwd, dependency)))
+				return `{REQUIRE_FUNCTION}({name})`
 			end)
 
 		local replaced = Printer.printFile(context, replacements)
-		local module_name = Path.format(Path.relative(cwd, path))
-
-		writer:append_line(`{MODULES}["{module_name}"] = function(...)`)
-		writer:indent()
-
-		writer:append_lines(string.split(replaced, "\n"))
-
-		writer:dedent()
+		writer:append_line(`{MODULES}[{string.format("%q", module_name)}] = function(...)`)
+		writer:append_line(replaced)
 		writer:append_line("end")
 	end
 
-	writer:append_line(`return {REQUIRE_FUNCTION}("{Path.format(Path.relative(cwd, root))}", ...)`)
+	writer:append_line(`return {REQUIRE_FUNCTION}({string.format("%q", Path.format(Path.relative(cwd, root)))}, ...)`)
 
 	return writer:finalize()
 end

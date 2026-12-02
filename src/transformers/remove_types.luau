@@ -7,6 +7,7 @@ local transformer: Transform.Migration = {
 	transform = function(context: Transform.Context<{ [any]: any }>)
 		local replacements = {}
 		local removeWithoutTrivia = Utils.replacementWithoutTrivia("")
+		local single_value_assertions = {}
 
 		Query.findAllFromRoot(context.parseresult, function(cstNode)
 			return cstNode
@@ -20,6 +21,9 @@ local transformer: Transform.Migration = {
 				replacements[cstNode] = replacements[cstNode] or ""
 			elseif Utils.isExprTypeAssertion(cstNode) then
 				replacements[cstNode.operator] = ""
+				if cstNode.operand.tag == "call" or cstNode.operand.tag == "vararg" then
+					table.insert(single_value_assertions, cstNode)
+				end
 			elseif Utils.isLocal(cstNode) then
 				local colon = cstNode.colon
 
@@ -94,6 +98,14 @@ local transformer: Transform.Migration = {
 				end
 			end
 		end)
+
+		-- A type assertion limits a call or vararg to one value, just like parentheses.
+		for index = #single_value_assertions, 1, -1 do
+			local assertion = single_value_assertions[index]
+			local operand = assertion.operand
+			replacements[operand] = Utils.replacementWithoutTrivia("(" .. Printer.printNode(operand, replacements))
+			replacements[assertion.operator] = ")"
+		end
 
 		return Printer.printFile(context.parseresult, replacements)
 	end,
