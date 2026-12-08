@@ -20,6 +20,13 @@ type Settings = {
 	unresolved: Unresolved,
 }
 
+export type Cache = { [string]: Syntax.CstParseResult }
+export type Result = {
+	source: string,
+	modules: { Path.Path },
+	warnings: { string },
+}
+
 Bundler.options = {
 	{
 		kind = "array",
@@ -91,11 +98,11 @@ local function isExcluded(settings: Settings, require_path: string): boolean
 	return false
 end
 
-local function reportUnresolved(settings: Settings, module_name: string, message: string)
+local function reportUnresolved(settings: Settings, warnings: { string }, module_name: string, message: string)
 	if settings.unresolved == "error" then
 		error(`{module_name}: {message}`, 0)
 	elseif settings.unresolved == "warn" then
-		print(`warning: {module_name}: {message}`)
+		table.insert(warnings, `{module_name}: {message}`)
 	end
 end
 
@@ -103,11 +110,37 @@ local function trim(text: string): string
 	return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
 end
 
-function Bundler.bundle(root: Path.Path, options: Pipeline.Options?): string
+local function parseModule(cache: Cache, path: Path.Path, module_name: string): Syntax.CstParseResult
+	local key = Path.format(path)
+	local cached = cache[key]
+	if cached then
+		return cached
+	end
+
+	local success, result = pcall(function()
+		return Syntax.parse(Pipeline.apply(RemoveTypes, key, Fs.readFileToString(path), {}))
+	end)
+	if not success then
+		error(`{module_name}: {result}`, 0)
+	end
+
+	cache[key] = result
+	return result
+end
+
+function Bundler.newCache(): Cache
+	return {}
+end
+
+-- Pass the same cache to bundles of one project so modules they share are parsed once.
+function Bundler.bundle(root: Path.Path, options: Pipeline.Options?, cache: Cache?): Result
 	local settings = readSettings(options or Pipeline.resolveOptions("bundle", Bundler.options, {}))
+	local modules_cache = cache or Bundler.newCache()
 	local cwd = Process.cwd()
 	local visited: ModuleNameSet = {}
 	local pending: { Path.Path } = { root }
+	local modules: { Path.Path } = {}
+	local warnings: { string } = {}
 
 	local writer = Writer.new()
 	writer:append_line("--!nocheck")
@@ -120,15 +153,15 @@ function Bundler.bundle(root: Path.Path, options: Pipeline.Options?): string
 			continue
 		end
 		visited[module_name] = true
+		table.insert(modules, path)
 
-		local source = Pipeline.apply(RemoveTypes, Path.format(path), Fs.readFileToString(path), {})
-		local parseresult = Syntax.parse(source)
+		local parseresult = parseModule(modules_cache, path, module_name)
 
 		local replacements = Query.findAllFromRoot(parseresult, Utils.isRequireCall)
 			:replace(function(call: Syntax.CstExprCall): string?
 				local literal = unwrapStringLiteral(call.arguments[1])
 				if not literal then
-					reportUnresolved(settings, module_name, `cannot bundle dynamic {trim(Printer.printNode(call))}`)
+					reportUnresolved(settings, warnings, module_name, `cannot bundle dynamic {trim(Printer.printNode(call))}`)
 					return nil
 				end
 
@@ -140,7 +173,7 @@ function Bundler.bundle(root: Path.Path, options: Pipeline.Options?): string
 				local success, resolved = pcall(Luau.resolveModule, require_path, path)
 				if not success then
 					local reason = string.gsub(tostring(resolved), "^[^:\n]*:%d+: ", "")
-					reportUnresolved(settings, module_name, `cannot resolve require({quote(require_path)}): {reason}`)
+					reportUnresolved(settings, warnings, module_name, `cannot resolve require({quote(require_path)}): {reason}`)
 					return nil
 				end
 
@@ -156,7 +189,11 @@ function Bundler.bundle(root: Path.Path, options: Pipeline.Options?): string
 
 	writer:append_line(`return {REQUIRE_FUNCTION}({quote(Path.format(Path.relative(cwd, root)))}, ...)`)
 
-	return writer:finalize()
+	return {
+		source = writer:finalize(),
+		modules = modules,
+		warnings = warnings,
+	}
 end
 
 return Bundler

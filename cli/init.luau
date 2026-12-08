@@ -166,23 +166,96 @@ local function processCommand(input: string, output: string, watch: boolean)
 	end
 end
 
-local function bundleCommand(input: string, output: string)
-	local input_path = Path.resolve(input)
-	local output_path = Path.resolve(output)
+type BundleJob = {
+	bundle: Manifest.Bundle,
+	output_path: Path.Path,
+	source: string,
+}
 
+local function comparableKey(path: Path.Path): string
+	return comparablePathText(Path.format(path))
+end
+
+local function buildBundles(bundles: { Manifest.Bundle }): ({ BundleJob }, { string })
+	local cache = Bundler.newCache()
+	local jobs: { BundleJob } = {}
+	local warnings: { string } = {}
+	local seen_warnings: { [string]: boolean } = {}
+	local source_files: { [string]: boolean } = {}
+
+	for index, bundle in bundles do
+		local input_path = Path.resolve(bundle.input)
+		if not Fs.exists(input_path) or Fs.type(input_path) ~= "file" then
+			error(`bundle[{index}].input "{bundle.input}" is not a file`, 0)
+		end
+
+		local options = Pipeline.resolveOptions(`bundle[{index}]`, Bundler.options, bundle.options)
+		local success, result = pcall(Bundler.bundle, input_path, options, cache)
+		if not success then
+			error(`Failed to bundle "{bundle.input}": {result}`, 0)
+		end
+
+		for _, module in result.modules do
+			source_files[comparableKey(module)] = true
+		end
+		for _, warning in result.warnings do
+			if not seen_warnings[warning] then
+				seen_warnings[warning] = true
+				table.insert(warnings, warning)
+			end
+		end
+
+		table.insert(jobs, {
+			bundle = bundle,
+			output_path = Path.resolve(bundle.output),
+			source = result.source,
+		})
+	end
+
+	local outputs: { [string]: number } = {}
+	for index, job in jobs do
+		local key = comparableKey(job.output_path)
+		if source_files[key] then
+			error(`bundle[{index}].output "{job.bundle.output}" would overwrite a bundled source file`, 0)
+		end
+		local other = outputs[key]
+		if other then
+			error(`bundle[{other}] and bundle[{index}] have the same output "{job.bundle.output}"`, 0)
+		end
+		outputs[key] = index
+	end
+
+	return jobs, warnings
+end
+
+local function bundleCommand()
 	runOrExit(function()
-		if Path.format(input_path) == Path.format(output_path) then
-			error("Input and output must be different files", 0)
+		local manifest = Manifest.read()
+		if #manifest.bundle == 0 then
+			error("snowluau.toml has no [[bundle]] entries", 0)
 		end
 
-		local output_directory = Path.dirname(output_path)
-		if not Fs.exists(output_directory) then
-			Fs.createDirectory(output_directory, { makeParents = true })
+		local steps = Pipeline.load(manifest.process)
+		local start = os.clock()
+		local jobs, warnings = buildBundles(manifest.bundle)
+		for _, warning in warnings do
+			print(`warning: {warning}`)
 		end
 
-		local configured = if Manifest.exists() then Manifest.read().bundle else {}
-		local options = Pipeline.resolveOptions("bundle", Bundler.options, configured)
-		Fs.writeStringToFile(output_path, Bundler.bundle(input_path, options))
+		for _, job in jobs do
+			local source, failures = Pipeline.run(steps, Path.format(job.output_path), job.source)
+			for _, failure in failures do
+				print(`Failed to apply "{failure.step.name}" to "{job.bundle.output}":\n\n{failure.message}`)
+			end
+
+			local output_directory = Path.dirname(job.output_path)
+			if not Fs.exists(output_directory) then
+				Fs.createDirectory(output_directory, { makeParents = true })
+			end
+			Fs.writeStringToFile(job.output_path, source)
+		end
+
+		print(string.format("Bundled in %.3fs", os.clock() - start))
 	end)
 end
 
@@ -232,28 +305,9 @@ CLIBuilder.cli
 	:addCommand(CLIBuilder.command
 		.new()
 		:setName("bundle")
-		:setDescription("Bundle script into single file from root.")
-		:addArgument(
-			CLIBuilder.argument
-				.new()
-				:setName("input")
-				:setDescription("Path to input")
-				:setType("string")
-				:setRequired(true)
-				:build()
-		)
-		:addArgument(
-			CLIBuilder.argument
-				.new()
-				:setName("output")
-				:setDescription("Path to output")
-				:setType("string")
-				:setRequired(true)
-				:build()
-		)
-		:setCallback(function(context)
-			local arguments = context.commandArguments
-			bundleCommand(arguments.input, arguments.output)
+		:setDescription("Bundle the scripts defined in snowluau.toml.")
+		:setCallback(function()
+			bundleCommand()
 		end)
 		:build())
 	:run({ select(2, ...) })

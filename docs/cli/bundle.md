@@ -4,20 +4,30 @@ order: 2
 
 # bundle
 
-This will bundle module into single script.
+Bundles every script listed as `[[bundle]]` in `snowluau.toml`, each into a single script.
 
 ## Usage
 
 ```bash
-snowluau bundle [options] <src> <out>
+snowluau bundle
 ```
-
-## Options
-
-Bundle options are read from the `[bundle]` table of `snowluau.toml`, if it exists. See [Bundle](../bundle/) for the available options.
 
 ## Examples
 
-```bash
-snowluau bundle src/init.luau bundled.luau
+`snowluau.toml` must define at least one `[[bundle]]`.
+```toml
+[[bundle]]
+input = "src/client/init.luau"
+output = "out/client.luau"
+
+[[bundle]]
+input = "src/server/init.luau"
+output = "out/server.luau"
 ```
+
+Writes `out/client.luau` and `out/server.luau`.
+```bash
+snowluau bundle
+```
+
+See [Bundle](../bundle/) for the options of each bundle.

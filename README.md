@@ -29,3 +29,14 @@ name = "remove_types"
 ```bash
 snowluau process --watch src out
 ```
+
+Bundle root scripts into single scripts:
+```toml
+[[bundle]]
+input = "src/client/init.luau"
+output = "out/client.luau"
+```
+
+```bash
+snowluau bundle
+```

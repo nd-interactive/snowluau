@@ -11,9 +11,14 @@ export type Process = {
 	name: string,
 	options: Options,
 }
+export type Bundle = {
+	input: string,
+	output: string,
+	options: Options,
+}
 export type Manifest = {
 	process: { Process },
-	bundle: Options,
+	bundle: { Bundle },
 }
 
 type UntypedTable = { [unknown]: unknown }
@@ -96,11 +101,52 @@ local function readProcesses(value: unknown): { Process }
 	return processes
 end
 
+local function readString(fields: UntypedTable, key: string, where: string): string
+	local value = fields[key]
+	return if typeof(value) == "string" then value else fail(`{where}.{key} must be a string`)
+end
+
+local function readBundle(value: unknown, index: number): Bundle
+	local where = `bundle[{index}]`
+	if typeof(value) ~= "table" then
+		fail(`{where} must be a table`)
+	end
+
+	local fields = value :: UntypedTable
+	return {
+		input = readString(fields, "input", where),
+		output = readString(fields, "output", where),
+		options = readOptions(fields.options, `{where}.options`),
+	}
+end
+
+local function readBundles(value: unknown): { Bundle }
+	local bundles: { Bundle } = {}
+	if value == nil then
+		return bundles
+	end
+	if typeof(value) ~= "table" then
+		fail("bundle must be an array of tables ([[bundle]])")
+	end
+
+	for key in value :: UntypedTable do
+		if typeof(key) ~= "number" then
+			fail("bundle must be an array of tables ([[bundle]]) with input, output and options")
+		end
+	end
+
+	for index, entry in value :: { unknown } do
+		table.insert(bundles, readBundle(entry, index))
+	end
+
+	return bundles
+end
+
 local function parse(source: string): Manifest
 	local document = Toml.deserialize(source)
 	return {
 		process = readProcesses(document.process),
-		bundle = readOptions(document.bundle, "bundle"),
+		bundle = readBundles(document.bundle),
 	}
 end
 

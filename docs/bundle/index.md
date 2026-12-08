@@ -4,22 +4,51 @@ order: 4
 
 # Bundle
 
-This will bundle module into single script.
+This will bundle each root script, and every module it requires, into a single script.
 
 ## Example
 
-```bash
-snowluau bundle src/init.luau bundled.luau
+Each `[[bundle]]` in `snowluau.toml` is one root script and the file it is bundled into.
+
+```toml
+[[process]]
+name = "remove_comments"
+
+[[bundle]]
+input = "src/client/init.luau"
+output = "out/client.luau"
+
+[[bundle]]
+input = "src/server/init.luau"
+output = "out/server.luau"
+options = { unresolved = "warn" }
 ```
+
+```bash
+snowluau bundle
+```
+
+The `[[process]]` transformers are applied to each bundled script before it is written.
+
+Modules shared by several bundles are copied into each of them. If any bundle fails, no output is written.
+
+## Fields
+
+| Field | Description |
+| --- | --- |
+| `input` | The root script. |
+| `output` | The file to write the bundle to. It must not be one of the bundled source files or the output of another bundle. |
+| `options` | Options of this bundle, below. Optional. |
 
 ## Options
 
-Options are set in the `[bundle]` table of `snowluau.toml`. The manifest is optional: without one, the defaults are used.
+Options are set per bundle with `options = { ... }`.
 
 ```toml
-[bundle]
-exclude = ["@lute/", "@std/", "@pkgs/roblox"]
-unresolved = "warn"
+[[bundle]]
+input = "src/init.luau"
+output = "out/init.luau"
+options = { exclude = ["@lute/", "@std/", "@pkgs/roblox"], unresolved = "warn" }
 ```
 
 ### `exclude`
