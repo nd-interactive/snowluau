@@ -8,5 +8,9 @@ This will processes transform rules that defined in `snowluau.toml`
 ## Example
 ```toml
 [[process]]
-name = "resolve_roblox_requires"
+name = "remove_types"
+
+[[process]]
+name = "remove_comments"
+options = { keep_directives = false }
 ```

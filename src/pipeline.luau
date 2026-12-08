@@ -7,7 +7,12 @@ local Transformers = require("@src/transformers")
 
 local Pipeline = {}
 
-export type Options = { [string]: Manifest.OptionValue }
+export type Options = Manifest.Options
+export type ConfigOption = Transform.ConfigOption | {
+	kind: "array",
+	name: string,
+	default: { string }?,
+}
 export type Step = {
 	name: string,
 	transformer: Transform.Migration,
@@ -53,18 +58,23 @@ local function formatTraceback(message: unknown): string
 	return debug.traceback(tostring(message), 2)
 end
 
-function Pipeline.resolveOptions(name: string, transformer: Transform.Migration, configured: Options): Options
+local function kindOf(value: Manifest.OptionValue): string
+	return if typeof(value) == "table" then "array" else typeof(value)
+end
+
+function Pipeline.resolveOptions(name: string, options: { read [number]: ConfigOption }?, configured: Options): Options
 	local resolved: Options = {}
 	local declared: NameSet = {}
 
-	for _, option in transformer.options or {} do
+	for _, option in options or {} do
 		declared[option.name] = true
 
 		local value: Manifest.OptionValue? = configured[option.name]
 		if value == nil then
 			value = option.default
-		elseif typeof(value) ~= option.kind then
-			error(`"{name}" option "{option.name}" must be a {option.kind}, got {typeof(value)}`, 0)
+		elseif kindOf(value) ~= option.kind then
+			local article = if option.kind == "array" then "an" else "a"
+			error(`"{name}" option "{option.name}" must be {article} {option.kind}, got {kindOf(value)}`, 0)
 		end
 
 		if value ~= nil then
@@ -95,7 +105,7 @@ function Pipeline.load(processes: { Manifest.Process }): { Step }
 		local step: Step = {
 			name = process.name,
 			transformer = transformer,
-			options = Pipeline.resolveOptions(process.name, transformer, process.options),
+			options = Pipeline.resolveOptions(process.name, transformer.options, process.options),
 		}
 		initializeStep(step)
 		table.insert(steps, step)

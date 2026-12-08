@@ -15,8 +15,8 @@ hero:
       link: /cli
 
 features:
-  - title: Resolve Roblox Require
-    details: Transforms string-based and `.luaurc`-based `require` calls into Roblox-compatible instance-based `require` calls.
+  - title: Bundle
+    details: Bundles a module and everything it requires into a single script.
   - title: Rename Variables
     details: Renames all local variables to a sequence of generated variable names.
   - title: Cool

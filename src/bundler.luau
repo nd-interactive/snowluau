@@ -14,6 +14,24 @@ local RemoveTypes = require("@src/transformers/remove_types")
 local Bundler = {}
 
 type ModuleNameSet = { [string]: boolean }
+type Unresolved = "error" | "warn" | "ignore"
+type Settings = {
+	exclude: { string },
+	unresolved: Unresolved,
+}
+
+Bundler.options = {
+	{
+		kind = "array",
+		name = "exclude",
+		default = { "@lute/", "@std/" },
+	},
+	{
+		kind = "string",
+		name = "unresolved",
+		default = "error",
+	},
+} :: { Pipeline.ConfigOption }
 
 local REQUIRE_FUNCTION = "__SNOWLUAU_REQUIRE"
 local MODULE_CACHE = "__SNOWLUAU_MODULE_CACHE"
@@ -52,7 +70,41 @@ local function unwrapStringLiteral(expression: Syntax.CstExpr?): Syntax.CstExprC
 	return if expression then Utils.isExprConstantString(expression) else nil
 end
 
-function Bundler.bundle(root: Path.Path): string
+local function readSettings(options: Pipeline.Options): Settings
+	local unresolved = options.unresolved
+	if unresolved ~= "error" and unresolved ~= "warn" and unresolved ~= "ignore" then
+		error(`"bundle" option "unresolved" must be "error", "warn" or "ignore", got "{unresolved}"`, 0)
+	end
+
+	return {
+		exclude = options.exclude :: { string },
+		unresolved = unresolved :: Unresolved,
+	}
+end
+
+local function isExcluded(settings: Settings, require_path: string): boolean
+	for _, prefix in settings.exclude do
+		if string.sub(require_path, 1, #prefix) == prefix then
+			return true
+		end
+	end
+	return false
+end
+
+local function reportUnresolved(settings: Settings, module_name: string, message: string)
+	if settings.unresolved == "error" then
+		error(`{module_name}: {message}`, 0)
+	elseif settings.unresolved == "warn" then
+		print(`warning: {module_name}: {message}`)
+	end
+end
+
+local function trim(text: string): string
+	return (string.gsub(text, "^%s*(.-)%s*$", "%1"))
+end
+
+function Bundler.bundle(root: Path.Path, options: Pipeline.Options?): string
+	local settings = readSettings(options or Pipeline.resolveOptions("bundle", Bundler.options, {}))
 	local cwd = Process.cwd()
 	local visited: ModuleNameSet = {}
 	local pending: { Path.Path } = { root }
@@ -76,11 +128,19 @@ function Bundler.bundle(root: Path.Path): string
 			:replace(function(call: Syntax.CstExprCall): string?
 				local literal = unwrapStringLiteral(call.arguments[1])
 				if not literal then
+					reportUnresolved(settings, module_name, `cannot bundle dynamic {trim(Printer.printNode(call))}`)
 					return nil
 				end
 
-				local success, resolved = pcall(Luau.resolveModule, literal.value.text, path)
+				local require_path = literal.value.text
+				if isExcluded(settings, require_path) then
+					return nil
+				end
+
+				local success, resolved = pcall(Luau.resolveModule, require_path, path)
 				if not success then
+					local reason = string.gsub(tostring(resolved), "^[^:\n]*:%d+: ", "")
+					reportUnresolved(settings, module_name, `cannot resolve require({quote(require_path)}): {reason}`)
 					return nil
 				end
 

@@ -180,7 +180,9 @@ local function bundleCommand(input: string, output: string)
 			Fs.createDirectory(output_directory, { makeParents = true })
 		end
 
-		Fs.writeStringToFile(output_path, Bundler.bundle(input_path))
+		local configured = if Manifest.exists() then Manifest.read().bundle else {}
+		local options = Pipeline.resolveOptions("bundle", Bundler.options, configured)
+		Fs.writeStringToFile(output_path, Bundler.bundle(input_path, options))
 	end)
 end
 

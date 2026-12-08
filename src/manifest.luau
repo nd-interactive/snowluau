@@ -5,38 +5,60 @@ local Manifest = {}
 
 local MANIFEST_NAME = "snowluau.toml"
 
-export type OptionValue = string | boolean
-export type ProcessOptions = { [string]: OptionValue }
+export type OptionValue = string | boolean | { string }
+export type Options = { [string]: OptionValue }
 export type Process = {
 	name: string,
-	options: ProcessOptions,
+	options: Options,
 }
 export type Manifest = {
 	process: { Process },
+	bundle: Options,
 }
 
 type UntypedTable = { [unknown]: unknown }
 
 local function fail(message: string): never
-	error(`{MANIFEST_NAME}: {message}`, 0)
+	error(message, 0)
 end
 
-local function readOptions(value: unknown, where: string): ProcessOptions
-	local options: ProcessOptions = {}
+local function readStringArray(value: UntypedTable, where: string): { string }
+	local count = 0
+	for _ in value do
+		count += 1
+	end
+
+	local array: { string } = {}
+	for index = 1, count do
+		local item = value[index]
+		if typeof(item) == "string" then
+			table.insert(array, item)
+		else
+			fail(`{where} must be an array of strings`)
+		end
+	end
+
+	return array
+end
+
+local function readOptions(value: unknown, where: string): Options
+	local options: Options = {}
 	if value == nil then
 		return options
 	end
 	if typeof(value) ~= "table" then
-		fail(`{where}.options must be a table`)
+		fail(`{where} must be a table`)
 	end
 
 	for key, option in value :: UntypedTable do
 		if typeof(key) ~= "string" then
-			fail(`{where}.options must only have string keys`)
+			fail(`{where} must only have string keys`)
 		elseif typeof(option) == "string" or typeof(option) == "boolean" then
 			options[key] = option
+		elseif typeof(option) == "table" then
+			options[key] = readStringArray(option :: UntypedTable, `{where}.{key}`)
 		else
-			fail(`{where}.options.{key} must be a string or a boolean`)
+			fail(`{where}.{key} must be a string, a boolean or an array of strings`)
 		end
 	end
 
@@ -54,7 +76,7 @@ local function readProcess(value: unknown, index: number): Process
 
 	return {
 		name = if typeof(name) == "string" then name else fail(`{where}.name must be a string`),
-		options = readOptions(fields.options, where),
+		options = readOptions(fields.options, `{where}.options`),
 	}
 end
 
@@ -74,16 +96,28 @@ local function readProcesses(value: unknown): { Process }
 	return processes
 end
 
-function Manifest.read(): Manifest
-	if not Fs.exists(MANIFEST_NAME) then
-		fail("file not found in the current directory")
-	end
-
-	local document = Toml.deserialize(Fs.readFileToString(MANIFEST_NAME))
-
+local function parse(source: string): Manifest
+	local document = Toml.deserialize(source)
 	return {
 		process = readProcesses(document.process),
+		bundle = readOptions(document.bundle, "bundle"),
 	}
+end
+
+function Manifest.exists(): boolean
+	return Fs.exists(MANIFEST_NAME)
+end
+
+function Manifest.read(): Manifest
+	if not Manifest.exists() then
+		fail(`{MANIFEST_NAME}: file not found in the current directory`)
+	end
+
+	local success, result = pcall(parse, Fs.readFileToString(MANIFEST_NAME))
+	if not success then
+		fail(`{MANIFEST_NAME}: {result}`)
+	end
+	return result
 end
 
 return Manifest

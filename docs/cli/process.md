@@ -22,8 +22,8 @@ Keeps running and processes `<src>` again whenever it changes.
 `snowluau.toml` must defined before process.
 ```toml
 [[process]]
-name = "resolve_roblox_requires"
-options = { index_style = "wait_for_child" }
+name = "remove_comments"
+options = { keep_directives = false }
 ```
 
 Outputs transformed mirror into `<out>`.

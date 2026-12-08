@@ -23,7 +23,7 @@ rokit install
 `snowluau.toml`
 ```toml
 [[process]]
-name = "resolve_roblox_requires"
+name = "remove_types"
 ```
 
 ```bash
