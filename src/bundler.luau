@@ -44,26 +44,69 @@ local REQUIRE_FUNCTION = "__SNOWLUAU_REQUIRE"
 local MODULE_CACHE = "__SNOWLUAU_MODULE_CACHE"
 local MODULES = "__SNOWLUAU_MODULES"
 
-local PRELUDE = string.format(
+-- A module that yields while loading is run once: a require of it from another thread
+-- waits until it has loaded, and a require of it from its own loading thread is a cycle.
+local PRELUDE = string.gsub(
 	[[
-local %s = {}
-local %s = {}
+local $MODULE_CACHE = {}
+local $MODULES = {}
 
-local function %s(requirepath: string, ...): any
-    if %s[requirepath] == nil then
-        %s[requirepath] = %s[requirepath](...)
+local function $REQUIRE_FUNCTION(requirepath: string, ...): any
+    local module = $MODULE_CACHE[requirepath]
+    if module == nil then
+        module = { loading = true, thread = coroutine.running(), waiting = {} }
+        $MODULE_CACHE[requirepath] = module
+
+        local success, result = pcall($MODULES[requirepath], ...)
+        module.loading = false
+        module.success = success
+        module.result = result
+        if not success then
+            $MODULE_CACHE[requirepath] = nil
+        end
+
+        local waiting = module.waiting
+        module.thread = nil
+        module.waiting = nil
+
+        local resume_failed, resume_error = false, nil
+        for _, thread in waiting do
+            if task then
+                task.spawn(thread)
+            else
+                local resumed, err = coroutine.resume(thread)
+                if not resumed and not resume_failed then
+                    resume_failed, resume_error = true, err
+                end
+            end
+        end
+        if resume_failed then
+            error(resume_error, 0)
+        end
+    elseif module.loading then
+        local thread = coroutine.running()
+        if module.thread == thread then
+            error(`cyclic require of "{requirepath}"`, 2)
+        end
+
+        table.insert(module.waiting, thread)
+        repeat
+            coroutine.yield()
+        until not module.loading
     end
 
-    return %s[requirepath]
+    if not module.success then
+        error(module.result, 0)
+    end
+    return module.result
 end
 ]],
-	MODULE_CACHE,
-	MODULES,
-	REQUIRE_FUNCTION,
-	MODULE_CACHE,
-	MODULE_CACHE,
-	MODULES,
-	MODULE_CACHE
+	"%$([%u_]+)",
+	{
+		MODULE_CACHE = MODULE_CACHE,
+		MODULES = MODULES,
+		REQUIRE_FUNCTION = REQUIRE_FUNCTION,
+	}
 )
 
 local function quote(text: string): string
