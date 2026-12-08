@@ -1,111 +1,148 @@
 local Transform = require("@transform")
+local Syntax = require("@std/syntax")
+local Types = require("@std/syntax/types")
 local Query = require("@std/syntax/query")
 local Utils = require("@std/syntax/utils")
 local Printer = require("@std/syntax/printer")
 
-local transformer: Transform.Migration = {
-	transform = function(context: Transform.Context<{ [any]: any }>)
-		local replacements = {}
-		local removeWithoutTrivia = Utils.replacementWithoutTrivia("")
-		local single_value_assertions = {}
+type TypeAssertions = { Syntax.CstExprTypeAssertion }
 
-		Query.findAllFromRoot(context.parseresult, function(cstNode)
-			return cstNode
-		end):forEach(function(cstNode: any)
-			if
-				Utils.isType(cstNode)
-				or Utils.isTypePack(cstNode)
-				or Utils.isStatTypeAlias(cstNode)
-				or Utils.isStatTypeFunction(cstNode)
-			then
-				replacements[cstNode] = replacements[cstNode] or ""
-			elseif Utils.isExprTypeAssertion(cstNode) then
-				replacements[cstNode.operator] = ""
-				if cstNode.operand.tag == "call" or cstNode.operand.tag == "vararg" then
-					table.insert(single_value_assertions, cstNode)
-				end
-			elseif Utils.isLocal(cstNode) then
-				local colon = cstNode.colon
+local REMOVE: Types.Replacement = ""
+local REMOVE_INCLUDING_TRIVIA: Types.Replacement = Utils.replacementWithoutTrivia("")
 
-				if colon then
-					replacements[colon] = ""
-				end
-			elseif Utils.isExprFunction(cstNode) then
-				if cstNode.returnSpecifier then
-					replacements[cstNode.returnSpecifier] = ""
-				end
+local function removeUnlessAlreadyReplaced(replacements: Types.Replacements, node: Syntax.CstNode)
+	if replacements[node] == nil then
+		replacements[node] = REMOVE
+	end
+end
 
-				if cstNode.varargColon then
-					replacements[cstNode.varargColon] = ""
-				end
+local function removeFunctionTypes(replacements: Types.Replacements, func: Syntax.CstExprFunction)
+	if func.returnSpecifier then
+		replacements[func.returnSpecifier] = REMOVE
+	end
+	if func.returnAnnotation then
+		replacements[func.returnAnnotation] = REMOVE
+	end
+	if func.varargColon then
+		replacements[func.varargColon] = REMOVE
+	end
+	if func.varargAnnotation then
+		replacements[func.varargAnnotation] = REMOVE
+	end
 
-				if cstNode.varargAnnotation then
-					replacements[cstNode.varargAnnotation] = ""
-				end
-
-				if cstNode.returnAnnotation then
-					replacements[cstNode.returnAnnotation] = ""
-				end
-
-				if cstNode.generics then
-					for index, generic in cstNode.generics do
-						replacements[generic.name] = removeWithoutTrivia
-						if generic.equals then
-							replacements[generic.equals] = removeWithoutTrivia
-						end
-						if generic.default then
-							replacements[generic.default] = removeWithoutTrivia
-						end
-						if cstNode.generics.separators[index] then
-							replacements[cstNode.generics.separators[index]] = removeWithoutTrivia
-						end
-					end
-				end
-
-				if cstNode.genericPacks then
-					for index, genericPack in cstNode.genericPacks do
-						replacements[genericPack.name] = removeWithoutTrivia
-						replacements[genericPack.ellipsis] = removeWithoutTrivia
-						if genericPack.equals then
-							replacements[genericPack.equals] = removeWithoutTrivia
-						end
-						if genericPack.default then
-							replacements[genericPack.default] = removeWithoutTrivia
-						end
-						if cstNode.genericPacks.separators[index] then
-							replacements[cstNode.genericPacks.separators[index]] = removeWithoutTrivia
-						end
-					end
-				end
-
-				if cstNode.openGenerics then
-					replacements[cstNode.openGenerics] = removeWithoutTrivia
-				end
-
-				if cstNode.closeGenerics then
-					replacements[cstNode.closeGenerics] = ""
-				end
-			elseif Utils.isExprInstantiate(cstNode) then
-				replacements[cstNode.leftArrow1] = removeWithoutTrivia
-				replacements[cstNode.leftArrow2] = removeWithoutTrivia
-				replacements[cstNode.rightArrow1] = removeWithoutTrivia
-				replacements[cstNode.rightArrow2] = ""
-				for _, argument in cstNode.typeArguments do
-					replacements[argument] = removeWithoutTrivia
-				end
-				for _, separator in cstNode.typeArguments.separators do
-					replacements[separator] = removeWithoutTrivia
-				end
-			end
-		end)
-
-		-- A type assertion limits a call or vararg to one value, just like parentheses.
-		for index = #single_value_assertions, 1, -1 do
-			local assertion = single_value_assertions[index]
-			local operand = assertion.operand
-			replacements[operand] = Utils.replacementWithoutTrivia("(" .. Printer.printNode(operand, replacements))
-			replacements[assertion.operator] = ")"
+	if func.openGenerics then
+		replacements[func.openGenerics] = REMOVE_INCLUDING_TRIVIA
+	end
+	for index, generic in func.generics do
+		replacements[generic.name] = REMOVE_INCLUDING_TRIVIA
+		if generic.equals then
+			replacements[generic.equals] = REMOVE_INCLUDING_TRIVIA
 		end
+		if generic.default then
+			replacements[generic.default] = REMOVE_INCLUDING_TRIVIA
+		end
+		local separator = func.generics.separators[index]
+		if separator then
+			replacements[separator] = REMOVE_INCLUDING_TRIVIA
+		end
+	end
+	for index, generic_pack in func.genericPacks do
+		replacements[generic_pack.name] = REMOVE_INCLUDING_TRIVIA
+		replacements[generic_pack.ellipsis] = REMOVE_INCLUDING_TRIVIA
+		if generic_pack.equals then
+			replacements[generic_pack.equals] = REMOVE_INCLUDING_TRIVIA
+		end
+		if generic_pack.default then
+			replacements[generic_pack.default] = REMOVE_INCLUDING_TRIVIA
+		end
+		local separator = func.genericPacks.separators[index]
+		if separator then
+			replacements[separator] = REMOVE_INCLUDING_TRIVIA
+		end
+	end
+	if func.closeGenerics then
+		replacements[func.closeGenerics] = REMOVE
+	end
+end
+
+local function removeInstantiation(replacements: Types.Replacements, instantiate: Syntax.CstExprInstantiate)
+	replacements[instantiate.leftArrow1] = REMOVE_INCLUDING_TRIVIA
+	replacements[instantiate.leftArrow2] = REMOVE_INCLUDING_TRIVIA
+	replacements[instantiate.rightArrow1] = REMOVE_INCLUDING_TRIVIA
+	replacements[instantiate.rightArrow2] = REMOVE
+	for _, argument in instantiate.typeArguments do
+		replacements[argument] = REMOVE_INCLUDING_TRIVIA
+	end
+	for _, separator in instantiate.typeArguments.separators do
+		replacements[separator] = REMOVE_INCLUDING_TRIVIA
+	end
+end
+
+local function isMultipleValueExpression(expression: Syntax.CstExpr): boolean
+	return expression.tag == "call" or expression.tag == "vararg"
+end
+
+local function keepSingleValueWithParentheses(replacements: Types.Replacements, assertions: TypeAssertions)
+	for index = #assertions, 1, -1 do
+		local assertion = assertions[index]
+		local operand = assertion.operand
+		replacements[operand] = Utils.replacementWithoutTrivia("(" .. Printer.printNode(operand, replacements))
+		replacements[assertion.operator] = ")"
+	end
+end
+
+local function isTypeOnlyNode(node: Syntax.CstNode): boolean
+	return Utils.isType(node) ~= nil
+		or Utils.isTypePack(node) ~= nil
+		or Utils.isStatTypeAlias(node) ~= nil
+		or Utils.isStatTypeFunction(node) ~= nil
+end
+
+local transformer: Transform.Migration = {
+	transform = function(context: Transform.Context)
+		local replacements: Types.Replacements = {}
+		local multiple_value_assertions: TypeAssertions = {}
+
+		local function removeTypes(node: Syntax.CstNode)
+			if isTypeOnlyNode(node) then
+				removeUnlessAlreadyReplaced(replacements, node)
+				return
+			end
+
+			local assertion = Utils.isExprTypeAssertion(node)
+			if assertion then
+				replacements[assertion.operator] = REMOVE
+				if isMultipleValueExpression(assertion.operand) then
+					table.insert(multiple_value_assertions, assertion)
+				end
+				return
+			end
+
+			local cst_local = Utils.isLocal(node)
+			if cst_local then
+				if cst_local.colon then
+					replacements[cst_local.colon] = REMOVE
+				end
+				return
+			end
+
+			local func = Utils.isExprFunction(node)
+			if func then
+				removeFunctionTypes(replacements, func)
+				return
+			end
+
+			local instantiate = Utils.isExprInstantiate(node)
+			if instantiate then
+				removeInstantiation(replacements, instantiate)
+			end
+		end
+
+		Query.findAllFromRoot(context.parseresult, function(node: Syntax.CstNode)
+			return node
+		end):forEach(removeTypes)
+
+		keepSingleValueWithParentheses(replacements, multiple_value_assertions)
 
 		return Printer.printFile(context.parseresult, replacements)
 	end,

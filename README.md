@@ -9,7 +9,7 @@ snowluau help
 # Build
 ```bash
 rokit install
-pesde install
+lpm install
 lute compile cli/init.luau --output snowluau
 ```
 
@@ -23,7 +23,9 @@ rokit install
 `snowluau.toml`
 ```toml
 [[process]]
-name = "resolve_roblox_requires",
+name = "resolve_roblox_requires"
 ```
 
+```bash
 snowluau process --watch src out
+```

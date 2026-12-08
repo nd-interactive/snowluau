@@ -3,27 +3,31 @@ local Syntax = require("@std/syntax")
 local Query = require("@std/syntax/query")
 local Utils = require("@std/syntax/utils")
 
+type LineSet = { [number]: boolean }
+
+local function stringLocation(node: Syntax.CstNode): Syntax.Span?
+	local literal = Utils.isExprConstantString(node) or Utils.isExprInterpString(node) or Utils.isTypeSingletonString(node)
+	return if literal then literal.location else nil
+end
+
 local transformer: Transform.Migration = {
-	transform = function(context: Transform.Context<{ [any]: any }>)
-		local keep_leading = {}
-		local keep_trailing = {}
-		Query.findAllFromRoot(context.parseresult, function(node): Syntax.Span?
-			local literal = Utils.isExprConstantString(node) or Utils.isExprInterpString(node)
-				or Utils.isTypeSingletonString(node)
-			return if literal then literal.location else nil
-		end):forEach(function(location)
+	transform = function(context: Transform.Context)
+		local lines_keeping_leading_spaces: LineSet = {}
+		local lines_keeping_trailing_spaces: LineSet = {}
+
+		Query.findAllFromRoot(context.parseresult, stringLocation):forEach(function(location: Syntax.Span)
 			for line = location.beginLine, location.endLine - 1 do
-				keep_trailing[line] = true
-				keep_leading[line + 1] = true
+				lines_keeping_trailing_spaces[line] = true
+				lines_keeping_leading_spaces[line + 1] = true
 			end
 		end)
 
 		local lines = string.split(context.source, "\n")
 		for index, line in lines do
-			if not keep_leading[index] then
+			if not lines_keeping_leading_spaces[index] then
 				line = string.gsub(line, "^%s+", "")
 			end
-			if not keep_trailing[index] then
+			if not lines_keeping_trailing_spaces[index] then
 				line = string.gsub(line, "%s+$", "")
 			end
 			lines[index] = line

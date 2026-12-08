@@ -1,33 +1,29 @@
 local Luau = require("@std/luau")
 local Path = require("@std/path")
 local Fs = require("@std/fs")
+local Process = require("@std/process")
 local Syntax = require("@std/syntax")
-local Parser = require("@std/syntax/parser")
 local Query = require("@std/syntax/query")
 local Utils = require("@std/syntax/utils")
 local Printer = require("@std/syntax/printer")
-local Process = require("@std/process")
 
 local Writer = require("@libs/writer")
+local Pipeline = require("@src/pipeline")
 local RemoveTypes = require("@src/transformers/remove_types")
 
 local Bundler = {}
+
+type ModuleNameSet = { [string]: boolean }
 
 local REQUIRE_FUNCTION = "__SNOWLUAU_REQUIRE"
 local MODULE_CACHE = "__SNOWLUAU_MODULE_CACHE"
 local MODULES = "__SNOWLUAU_MODULES"
 
-local TABLE_DEFINITION_SNIIPET = string.format(
+local PRELUDE = string.format(
 	[[
 local %s = {}
 local %s = {}
-]],
-	MODULE_CACHE,
-	MODULES
-)
 
-local REQUIRE_FUNCTION_SNIPPET = string.format(
-	[[
 local function %s(requirepath: string, ...): any
     if %s[requirepath] == nil then
         %s[requirepath] = %s[requirepath](...)
@@ -36,6 +32,8 @@ local function %s(requirepath: string, ...): any
     return %s[requirepath]
 end
 ]],
+	MODULE_CACHE,
+	MODULES,
 	REQUIRE_FUNCTION,
 	MODULE_CACHE,
 	MODULE_CACHE,
@@ -43,67 +41,60 @@ end
 	MODULE_CACHE
 )
 
-local function removeTypes(source)
-	return RemoveTypes.transform({
-		path = nil :: any,
-		parseresult = Parser.parse(source),
-		source = source,
-		options = {},
-	}) :: string
+local function quote(text: string): string
+	return string.format("%q", text)
+end
+
+local function unwrapStringLiteral(expression: Syntax.CstExpr?): Syntax.CstExprConstantString?
+	while expression and expression.tag == "group" do
+		expression = expression.expression
+	end
+	return if expression then Utils.isExprConstantString(expression) else nil
 end
 
 function Bundler.bundle(root: Path.Path): string
-	local visited = {}
-	local traversal = { root }
-
 	local cwd = Process.cwd()
+	local visited: ModuleNameSet = {}
+	local pending: { Path.Path } = { root }
+
 	local writer = Writer.new()
-
 	writer:append_line("--!nocheck")
-	writer:append_line(TABLE_DEFINITION_SNIIPET)
-	writer:append_line(REQUIRE_FUNCTION_SNIPPET)
+	writer:append_line(PRELUDE)
 
-	while next(traversal) do
-		local path = assert(table.remove(traversal))
+	while #pending > 0 do
+		local path = table.remove(pending) :: Path.Path
 		local module_name = Path.format(Path.relative(cwd, path))
-
 		if visited[module_name] then
 			continue
 		end
 		visited[module_name] = true
 
-		local source = Fs.readFileToString(path)
-		local context = Parser.parse(removeTypes(source))
+		local source = Pipeline.apply(RemoveTypes, Path.format(path), Fs.readFileToString(path), {})
+		local parseresult = Syntax.parse(source)
 
-		local replacements = Query.findAllFromRoot(context, Utils.isRequireCall)
-			:replace(function(cstRequireCall: Syntax.CstExprCall)
-				local argument: Syntax.CstExpr? = cstRequireCall.arguments[1]
-				while argument and argument.tag == "group" do
-					argument = argument.expression
-				end
-				if not argument or argument.tag ~= "string" then
+		local replacements = Query.findAllFromRoot(parseresult, Utils.isRequireCall)
+			:replace(function(call: Syntax.CstExprCall): string?
+				local literal = unwrapStringLiteral(call.arguments[1])
+				if not literal then
 					return nil
 				end
 
-				local success, resolved_path = pcall(Luau.resolveModule, argument.value.text, path)
-
+				local success, resolved = pcall(Luau.resolveModule, literal.value.text, path)
 				if not success then
 					return nil
 				end
 
-				local dependency = Path.resolve(resolved_path)
-				table.insert(traversal, dependency)
-				local name = string.format("%q", Path.format(Path.relative(cwd, dependency)))
-				return `{REQUIRE_FUNCTION}({name})`
+				local dependency = Path.resolve(resolved)
+				table.insert(pending, dependency)
+				return `{REQUIRE_FUNCTION}({quote(Path.format(Path.relative(cwd, dependency)))})`
 			end)
 
-		local replaced = Printer.printFile(context, replacements)
-		writer:append_line(`{MODULES}[{string.format("%q", module_name)}] = function(...)`)
-		writer:append_line(replaced)
+		writer:append_line(`{MODULES}[{quote(module_name)}] = function(...)`)
+		writer:append_line(Printer.printFile(parseresult, replacements))
 		writer:append_line("end")
 	end
 
-	writer:append_line(`return {REQUIRE_FUNCTION}({string.format("%q", Path.format(Path.relative(cwd, root)))}, ...)`)
+	writer:append_line(`return {REQUIRE_FUNCTION}({quote(Path.format(Path.relative(cwd, root)))}, ...)`)
 
 	return writer:finalize()
 end

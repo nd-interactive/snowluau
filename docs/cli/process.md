@@ -16,12 +16,14 @@ snowluau process [options] <src> <out>
 
 ### `-w, --watch`
 
+Keeps running and processes `<src>` again whenever it changes.
+
 ## Examples
 `snowluau.toml` must defined before process.
 ```toml
 [[process]]
-name = "resolve_roblox_requires",
-options = { fiz = "bar" }
+name = "resolve_roblox_requires"
+options = { index_style = "wait_for_child" }
 ```
 
 Outputs transformed mirror into `<out>`.

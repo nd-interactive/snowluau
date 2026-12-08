@@ -4,8 +4,6 @@ order: 2
 
 # CLI Reference
 
-네
-
 ## Usage
 
 ```bash
@@ -17,6 +15,7 @@ snowluau <command> [options] [arguments...]
 | Command | Description |
 | ------- | ----------- |
 | [process](./process) | Generates output with the transformer rules defined in snowluau.toml applied. |
+| [bundle](./bundle) | Bundles a module and everything it requires into a single script. |
 
 ## Global Options
 

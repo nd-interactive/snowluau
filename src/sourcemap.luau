@@ -1,6 +1,5 @@
 local Fs = require("@std/fs")
 local Json = require("@std/json")
-local Path = require("@std/path")
 
 local Sourcemap = {}
 
@@ -13,8 +12,12 @@ export type Sourcemap = {
 	children: { Sourcemap }?,
 }
 
-function Sourcemap.readSourcemap(): Sourcemap
-	return Json.deserialize(Fs.readFileToString(Path.parse(SOURCEMAP_NAME))) :: Sourcemap
+function Sourcemap.read(): Sourcemap
+	if not Fs.exists(SOURCEMAP_NAME) then
+		error(`{SOURCEMAP_NAME}: file not found in the current directory`, 0)
+	end
+
+	return Json.deserialize(Fs.readFileToString(SOURCEMAP_NAME)) :: Sourcemap
 end
 
 return Sourcemap
